@@ -1,0 +1,6 @@
+{
+  "name": "TactPlan Android",
+  "description": "Offline-first Android tactical map plotting, simulation, and GIS analysis application built with Kotlin, Jetpack Compose, MapLibre, and Room.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

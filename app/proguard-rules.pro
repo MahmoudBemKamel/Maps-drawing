@@ -1,0 +1,4 @@
+-keep class com.tactplan.core.model.** { *; }
+-keepclassmembers class com.tactplan.core.model.** { *; }
+-keep class com.tactplan.modules.drive.** { *; }
+-dontwarn org.maplibre.**

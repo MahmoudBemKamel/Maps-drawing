@@ -1,0 +1,12 @@
+node_modules/
+build/
+.gradle/
+local.properties
+.idea/
+*.iml
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
