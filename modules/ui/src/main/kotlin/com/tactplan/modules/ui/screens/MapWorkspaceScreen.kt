@@ -1,15 +1,9 @@
 package com.tactplan.modules.ui.screens
 
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.ContextWrapper
-import android.content.Intent
 import android.content.res.Configuration
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -42,12 +36,6 @@ import com.tactplan.modules.ui.viewmodel.MapWorkspaceUiState
 import com.tactplan.modules.ui.viewmodel.MapWorkspaceViewModel
 import java.io.File
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapWorkspaceScreen(
@@ -56,7 +44,6 @@ fun MapWorkspaceScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val settings by viewModel.settings.collectAsState()
-    val driveAuthState by viewModel.driveAuthState.collectAsState()
     val isDark = isDarkThemeResolved(settings.themeMode)
     val context = LocalContext.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -64,20 +51,12 @@ fun MapWorkspaceScreen(
     val mapController = remember { MapController() }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val driveResolutionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { res ->
-        val activity = context.findActivity() ?: return@rememberLauncherForActivityResult
-        viewModel.handleGoogleDriveSignInResult(activity, res.data)
-    }
-
     var searchQuery by remember { mutableStateOf("") }
     var showLayersSheet by remember { mutableStateOf(false) }
     var showSymbolLibrary by remember { mutableStateOf(false) }
     var showSymbolEditor by remember { mutableStateOf(false) }
     var showQuickToolsSheet by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
-    var showDriveUploadDialog by remember { mutableStateOf(false) }
     var showCoordsDialog by remember { mutableStateOf(false) }
     var showControlPresets by remember { mutableStateOf(false) }
     var showSaveAsDialog by remember { mutableStateOf(false) }
@@ -215,11 +194,6 @@ fun MapWorkspaceScreen(
                                     text = { Text("تصدير (PNG/PDF/GeoJSON/KML)") },
                                     leadingIcon = { Icon(Icons.Rounded.IosShare, null) },
                                     onClick = { showMoreMenu = false; showExportDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("حفظ إلى Google Drive") },
-                                    leadingIcon = { Icon(Icons.Rounded.CloudUpload, null) },
-                                    onClick = { showMoreMenu = false; showDriveUploadDialog = true }
                                 )
                                 DropdownMenuItem(
                                     text = { Text(if (state.multiSelectMode) "إنهاء التحديد المتعدد" else "تحديد متعدد للعناصر") },
@@ -499,47 +473,6 @@ fun MapWorkspaceScreen(
                 }
             },
             onDismiss = { showExportDialog = false }
-        )
-    }
-
-    if (showDriveUploadDialog) {
-        DriveUploadFormatDialog(
-            authState = driveAuthState,
-            isUploading = state.isDriveUploading,
-            onSignInClick = {
-                val activity = context.findActivity()
-                if (activity != null) {
-                    viewModel.startGoogleDriveSignIn(activity) { intentSender ->
-                        driveResolutionLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-                    }
-                }
-            },
-            onSignOutClick = viewModel::signOutGoogleDrive,
-            onSelectFormat = { fmt ->
-                showDriveUploadDialog = false
-                if (fmt in setOf("PNG", "PDF")) {
-                    mapController.captureSnapshot { bmp ->
-                        viewModel.uploadGraphicFormatToDrive(
-                            format = fmt,
-                            baseMapBitmap = bmp,
-                            projectPointToScreen = mapController::toScreenLocation,
-                            metersPerPixel = state.metersPerPixel,
-                            cacheDir = context.cacheDir
-                        )
-                    }
-                } else {
-                    viewModel.uploadTextFormatToDrive(fmt)
-                }
-            },
-            onDismiss = { showDriveUploadDialog = false }
-        )
-    }
-
-    state.pendingDriveOverwrite?.let { pending ->
-        ConfirmDriveOverwriteDialog(
-            fileName = pending.fileName,
-            onConfirm = viewModel::confirmDriveOverwrite,
-            onDismiss = viewModel::dismissDriveOverwrite
         )
     }
 

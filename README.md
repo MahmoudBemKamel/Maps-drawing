@@ -67,3 +67,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 # بناء نسخة Release APK (تتطلب توقيع Keystore في Android Studio)
 ./gradlew :app:assembleRelease
 ```
+
+### البناء التلقائي عبر GitHub Actions
+يحتوي المشروع على ملفي Workflows جاهزين داخل `.github/workflows/`:
+1. **`.github/workflows/android-ci.yml`**: يعمل تلقائياً عند كل `push` أو `pull_request` على `main`/`master` (أو يدوياً عبر **Run workflow**)، ويقوم بتشغيل اختبارات الوحدة، وفحص `lintDebug`، وبناء `app-debug.apk` ورفعه ضمن **Artifacts** للتنزيل المباشر على الهاتف.
+2. **`.github/workflows/android-release.yml`**: يعمل عند دفع وسم إصدار مثل `v1.0.0` (أو يدوياً)، لبناء نسختي Release APK وAAB (مع دعم التوقيع عبر Secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) وإرفاقها في GitHub Releases.

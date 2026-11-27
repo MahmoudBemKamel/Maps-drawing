@@ -1,11 +1,7 @@
 package com.tactplan.modules.ui.screens
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,17 +29,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tactplan.core.model.*
-import com.tactplan.modules.drive.DriveFileItem
-import com.tactplan.modules.drive.GoogleDriveAuthState
-import com.tactplan.modules.drive.GoogleDriveClient
 import com.tactplan.modules.symbol.BuiltInSymbolCatalog
 import com.tactplan.modules.symbol.TacticalSymbolIcon
-import com.tactplan.modules.ui.sheets.ConfirmDriveDeleteDialog
-import com.tactplan.modules.ui.sheets.ConfirmDriveOverwriteDialog
-import com.tactplan.modules.ui.sheets.GoogleSignInButton
 import com.tactplan.modules.ui.sheets.SymbolEditorDialog
 import com.tactplan.modules.ui.sheets.categoryLabelAr
-import com.tactplan.modules.ui.viewmodel.DriveBrowserUiState
 import com.tactplan.modules.ui.viewmodel.HomeViewModel
 import java.io.File
 import java.text.SimpleDateFormat
@@ -53,15 +42,8 @@ import java.util.Locale
 private enum class HomeTab {
     PROJECTS,
     SYMBOLS,
-    DRIVE,
     IMPORT,
     SETTINGS
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,14 +57,11 @@ fun HomeScreen(
     val settings by viewModel.settings.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
-    val driveAuthState by viewModel.driveAuthState.collectAsState()
-    val driveUiState by viewModel.driveUiState.collectAsState()
 
     val context = LocalContext.current
     var activeTab by remember { mutableStateOf(HomeTab.PROJECTS) }
     var showNewProjectDialog by remember { mutableStateOf(false) }
     var showSymbolEditor by remember { mutableStateOf(false) }
-    var showUploadToDrivePicker by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<TacticalProject?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -101,22 +80,6 @@ fun HomeScreen(
                 val fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "imported.geojson"
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
                 viewModel.importProjectBytes(fileName, bytes, onOpenProject)
-            }
-        }
-    }
-
-    val driveResolutionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { res ->
-        val activity = context.findActivity() ?: return@rememberLauncherForActivityResult
-        viewModel.handleGoogleDriveSignInResult(activity, res.data)
-    }
-
-    val triggerDriveSignIn: () -> Unit = {
-        val activity = context.findActivity()
-        if (activity != null) {
-            viewModel.startGoogleDriveSignIn(activity) { intentSender ->
-                driveResolutionLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
             }
         }
     }
@@ -179,12 +142,6 @@ fun HomeScreen(
                     label = { Text("الرموز") }
                 )
                 NavigationBarItem(
-                    selected = activeTab == HomeTab.DRIVE,
-                    onClick = { activeTab = HomeTab.DRIVE },
-                    icon = { Icon(Icons.Rounded.CloudSync, contentDescription = null) },
-                    label = { Text("Drive") }
-                )
-                NavigationBarItem(
                     selected = activeTab == HomeTab.IMPORT,
                     onClick = { activeTab = HomeTab.IMPORT },
                     icon = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
@@ -209,7 +166,6 @@ fun HomeScreen(
                     onOpenPrevious = { summaries.firstOrNull()?.let { onOpenProject(it.project.id) } },
                     onImport = { importLauncher.launch(arrayOf("*/*")) },
                     onOpenSymbols = { activeTab = HomeTab.SYMBOLS },
-                    onOpenDrive = { activeTab = HomeTab.DRIVE },
                     onOpenSettings = { activeTab = HomeTab.SETTINGS },
                     onOpenProject = onOpenProject,
                     onRename = { renameTarget = it },
@@ -221,19 +177,6 @@ fun HomeScreen(
                     customSymbols = customSymbols,
                     onOpenEditor = { showSymbolEditor = true },
                     onDeleteCustom = { viewModel.deleteCustomSymbol(it) }
-                )
-
-                HomeTab.DRIVE -> GoogleDriveHomeTab(
-                    authState = driveAuthState,
-                    driveState = driveUiState,
-                    onSignIn = triggerDriveSignIn,
-                    onSignOut = viewModel::signOutGoogleDrive,
-                    onRefresh = viewModel::refreshDriveFiles,
-                    onSearchChange = viewModel::updateDriveSearch,
-                    onToggleOnlyTactical = viewModel::toggleDriveOnlyTactical,
-                    onImportFile = { file -> viewModel.importFileFromDrive(file, onOpenProject) },
-                    onRequestDeleteFile = viewModel::requestDeleteFromDrive,
-                    onOpenUploadPicker = { showUploadToDrivePicker = true }
                 )
 
                 HomeTab.IMPORT -> ImportHomeTab(
@@ -272,54 +215,6 @@ fun HomeScreen(
         )
     }
 
-    if (showUploadToDrivePicker) {
-        AlertDialog(
-            onDismissRequest = { showUploadToDrivePicker = false },
-            title = { Text("اختر مشروعًا لرفعه إلى Google Drive") },
-            text = {
-                if (summaries.isEmpty()) {
-                    Text("لا توجد مشاريع محفوظة محليًا حالياً.")
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(summaries, key = { it.project.id }) { summary ->
-                            OutlinedButton(
-                                onClick = {
-                                    showUploadToDrivePicker = false
-                                    viewModel.requestUploadProjectToDrive(summary.project.id)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(summary.project.name, modifier = Modifier.fillMaxWidth())
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showUploadToDrivePicker = false }) { Text("إغلاق") }
-            }
-        )
-    }
-
-    driveUiState.pendingDeleteFile?.let { fileToDelete ->
-        ConfirmDriveDeleteDialog(
-            file = fileToDelete,
-            onConfirm = viewModel::confirmDeleteFromDrive,
-            onDismiss = viewModel::dismissDeleteFromDrive
-        )
-    }
-
-    driveUiState.pendingOverwrite?.let { pending ->
-        ConfirmDriveOverwriteDialog(
-            fileName = pending.fileName,
-            onConfirm = viewModel::confirmOverwriteOnDrive,
-            onDismiss = viewModel::dismissOverwriteOnDrive
-        )
-    }
-
     renameTarget?.let { proj ->
         var buffer by remember(proj.id) { mutableStateOf(proj.name) }
         AlertDialog(
@@ -350,7 +245,6 @@ private fun ProjectsHomeTab(
     onOpenPrevious: () -> Unit,
     onImport: () -> Unit,
     onOpenSymbols: () -> Unit,
-    onOpenDrive: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenProject: (String) -> Unit,
     onRename: (TacticalProject) -> Unit,
@@ -397,12 +291,6 @@ private fun ProjectsHomeTab(
                     title = "مكتبة الرموز",
                     icon = Icons.Rounded.Interests,
                     onClick = onOpenSymbols,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickActionTile(
-                    title = "Google Drive",
-                    icon = Icons.Rounded.CloudSync,
-                    onClick = onOpenDrive,
                     modifier = Modifier.weight(1f)
                 )
                 QuickActionTile(
@@ -894,166 +782,5 @@ private fun NewProjectDialog(
             TextButton(onClick = onDismiss) { Text("إلغاء") }
         }
     )
-}
-
-@Composable
-private fun GoogleDriveHomeTab(
-    authState: GoogleDriveAuthState,
-    driveState: DriveBrowserUiState,
-    onSignIn: () -> Unit,
-    onSignOut: () -> Unit,
-    onRefresh: () -> Unit,
-    onSearchChange: (String) -> Unit,
-    onToggleOnlyTactical: (Boolean) -> Unit,
-    onImportFile: (DriveFileItem) -> Unit,
-    onRequestDeleteFile: (DriveFileItem) -> Unit,
-    onOpenUploadPicker: () -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("مزامنة Google Drive", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-
-        if (!authState.isSignedIn) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        Icons.Rounded.CloudQueue,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Text("اتصل بـ Google Drive", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "بعد تسجيل الدخول ومنح الإذن، يمكنك تصفح واستيراد ملفات الخرائط (.tactmap.json وGeoJSON وKML وKMZ) أو رفع مشاريعك ونسخها احتياطياً على حسابك في Google Drive.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    GoogleSignInButton(
-                        isLoading = authState.isAuthorizing,
-                        onClick = onSignIn,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    authState.errorMessage?.let { err ->
-                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-            return
-        }
-
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(authState.userDisplayName ?: "حساب Google", style = MaterialTheme.typography.titleSmall)
-                    authState.userEmail?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    authState.storageUsageLabel?.let {
-                        Text("المساحة المستخدمة: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-                TextButton(onClick = onSignOut) { Text("تسجيل الخروج") }
-            }
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onOpenUploadPicker, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Rounded.CloudUpload, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("رفع مشروع محلي")
-            }
-            FilledTonalButton(onClick = onRefresh) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "تحديث")
-                Spacer(Modifier.width(4.dp))
-                Text("تحديث")
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = driveState.searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = { Text("بحث في ملفات Drive...") },
-                trailingIcon = {
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Rounded.Search, contentDescription = "بحث")
-                    }
-                },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            FilterChip(
-                selected = driveState.onlyTacticalFiles,
-                onClick = { onToggleOnlyTactical(!driveState.onlyTacticalFiles) },
-                label = { Text(if (driveState.onlyTacticalFiles) "ملفات الخرائط" else "كل الملفات") }
-            )
-        }
-
-        if (driveState.isLoading) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
-        if (driveState.files.isEmpty() && !driveState.isLoading) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.FolderOff, contentDescription = null, modifier = Modifier.size(36.dp))
-                    Text("لا توجد ملفات مطابقة في Google Drive", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 24.dp)
-            ) {
-                items(driveState.files, key = { it.id }) { file ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(file.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val sizeLabel = GoogleDriveClient.formatBytes(file.size)
-                                val timeLabel = file.modifiedTime?.take(10).orEmpty()
-                                Text(
-                                    listOfNotNull(sizeLabel.takeIf { it.isNotBlank() }, timeLabel.takeIf { it.isNotBlank() })
-                                        .joinToString(" • "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            FilledTonalButton(onClick = { onImportFile(file) }) {
-                                Text("استيراد")
-                            }
-                            IconButton(onClick = { onRequestDeleteFile(file) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف من Drive", tint = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 

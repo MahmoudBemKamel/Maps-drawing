@@ -1,7 +1,5 @@
 package com.tactplan.modules.ui.viewmodel
 
-import android.app.Activity
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PointF
 import androidx.lifecycle.ViewModel
@@ -10,7 +8,6 @@ import com.tactplan.core.model.*
 import com.tactplan.modules.database.SettingsRepository
 import com.tactplan.modules.drawing.TacticalGeometryEngine
 import com.tactplan.modules.drawing.UndoRedoManager
-import com.tactplan.modules.drive.*
 import com.tactplan.modules.export.GeoJsonCodec
 import com.tactplan.modules.export.KmlCodec
 import com.tactplan.modules.export.ProjectExporter
@@ -23,7 +20,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
@@ -52,8 +48,6 @@ data class MapWorkspaceUiState(
     val isDirty: Boolean = false,
     val pendingTextPlacementPoint: GeoPoint? = null,
     val editingElementId: String? = null,
-    val isDriveUploading: Boolean = false,
-    val pendingDriveOverwrite: PendingDriveOverwrite? = null,
     val statusMessage: String? = null
 )
 
@@ -61,11 +55,8 @@ class MapWorkspaceViewModel(
     private val projectId: String,
     private val projectUseCases: ProjectUseCases,
     private val settingsRepository: SettingsRepository,
-    private val exporter: ProjectExporter,
-    private val driveAuthManager: GoogleDriveAuthManager
+    private val exporter: ProjectExporter
 ) : ViewModel() {
-
-    val driveAuthState: StateFlow<GoogleDriveAuthState> = driveAuthManager.authState
 
     private val undoRedo = UndoRedoManager()
     private var autoSaveJob: Job? = null
@@ -688,177 +679,6 @@ class MapWorkspaceViewModel(
             _uiState.update { it.copy(statusMessage = "تم حفظ الملف: ${file.name}") }
             onReady(file)
         }
-    }
-
-    // --- Google Drive Upload & Auth ---
-
-    fun startGoogleDriveSignIn(
-        activity: Activity,
-        onNeedsResolution: (android.content.IntentSender) -> Unit
-    ) {
-        viewModelScope.launch {
-            when (val outcome = driveAuthManager.requestAuthorization(activity)) {
-                is DriveAuthorizationOutcome.Authorized -> {
-                    _uiState.update { it.copy(statusMessage = "تم تسجيل الدخول إلى Google Drive") }
-                }
-                is DriveAuthorizationOutcome.NeedsResolution -> onNeedsResolution(outcome.intentSender)
-                is DriveAuthorizationOutcome.Failed -> {
-                    _uiState.update { it.copy(statusMessage = outcome.message) }
-                }
-            }
-        }
-    }
-
-    fun handleGoogleDriveSignInResult(activity: Activity, data: Intent?) {
-        viewModelScope.launch {
-            val ok = driveAuthManager.handleResolutionResult(activity, data)
-            if (ok) {
-                _uiState.update { it.copy(statusMessage = "تم الاتصال بـ Google Drive") }
-            }
-        }
-    }
-
-    fun signOutGoogleDrive() {
-        viewModelScope.launch {
-            driveAuthManager.signOut()
-            _uiState.update { it.copy(statusMessage = "تم تسجيل الخروج من Google Drive") }
-        }
-    }
-
-    fun uploadTextFormatToDrive(format: String) {
-        val token = driveAuthManager.getAccessToken()
-        if (token == null) {
-            _uiState.update { it.copy(statusMessage = "يرجى تسجيل الدخول بحساب Google أولاً") }
-            return
-        }
-        val state = _uiState.value
-        val project = state.project ?: return
-        val bundle = ProjectBundle(project = project, layers = state.layers, elements = state.elements, customSymbols = state.customSymbols)
-        val safeName = project.name.replace(Regex("[^a-zA-Z0-9\\u0600-\\u06FF_-]"), "_").ifBlank { "tactplan_project" }
-        val (fileName, mimeType, bytes) = when (format) {
-            "GEOJSON" -> Triple("$safeName.geojson", "application/geo+json", GeoJsonCodec.exportToGeoJson(bundle).toByteArray())
-            "KML" -> Triple("$safeName.kml", "application/vnd.google-earth.kml+xml", KmlCodec.exportToKml(bundle).toByteArray())
-            "KMZ" -> Triple("$safeName.kmz", "application/vnd.google-earth.kmz", KmlCodec.exportToKmzBytes(bundle))
-            else -> Triple("$safeName.tactmap.json", "application/json", exporter.exportProjectJson(bundle).toByteArray())
-        }
-        performOrConfirmDriveUpload(token, fileName, mimeType, bytes)
-    }
-
-    fun uploadGraphicFormatToDrive(
-        format: String,
-        baseMapBitmap: Bitmap,
-        projectPointToScreen: (GeoPoint) -> PointF?,
-        metersPerPixel: Double,
-        cacheDir: File
-    ) {
-        val token = driveAuthManager.getAccessToken()
-        if (token == null) {
-            _uiState.update { it.copy(statusMessage = "يرجى تسجيل الدخول بحساب Google أولاً") }
-            return
-        }
-        val state = _uiState.value
-        val project = state.project ?: return
-        val bundle = ProjectBundle(project = project, layers = state.layers, elements = state.elements, customSymbols = state.customSymbols)
-        val safeName = project.name.replace(Regex("[^a-zA-Z0-9\\u0600-\\u06FF_-]"), "_").ifBlank { "tactplan_project" }
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isDriveUploading = true) }
-            runCatching {
-                val composite = exporter.compositeMapWithOverlays(baseMapBitmap, bundle, projectPointToScreen, metersPerPixel)
-                if (format == "PDF") {
-                    val tempFile = File(cacheDir, "drive_tmp_$safeName.pdf")
-                    exporter.exportToPdf(composite, bundle, tempFile)
-                    val bytes = tempFile.readBytes()
-                    tempFile.delete()
-                    Triple("$safeName.pdf", "application/pdf", bytes)
-                } else {
-                    val out = ByteArrayOutputStream()
-                    composite.compress(Bitmap.CompressFormat.PNG, 95, out)
-                    Triple("$safeName.png", "image/png", out.toByteArray())
-                }
-            }.onSuccess { (fileName, mimeType, bytes) ->
-                performOrConfirmDriveUpload(token, fileName, mimeType, bytes)
-            }.onFailure { err ->
-                _uiState.update { it.copy(isDriveUploading = false, statusMessage = err.localizedMessage ?: "تعذر تجهيز الملف للرفع") }
-            }
-        }
-    }
-
-    private fun performOrConfirmDriveUpload(
-        token: String,
-        fileName: String,
-        mimeType: String,
-        bytes: ByteArray
-    ) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isDriveUploading = true) }
-            runCatching {
-                val existing = GoogleDriveClient.findExistingFileByName(token, fileName)
-                if (existing != null) {
-                    _uiState.update {
-                        it.copy(
-                            isDriveUploading = false,
-                            pendingDriveOverwrite = PendingDriveOverwrite(
-                                existingFile = existing,
-                                fileName = fileName,
-                                mimeType = mimeType,
-                                contentBytes = bytes
-                            )
-                        )
-                    }
-                } else {
-                    GoogleDriveClient.createFile(
-                        accessToken = token,
-                        name = fileName,
-                        mimeType = mimeType,
-                        contentBytes = bytes,
-                        description = "TactPlan Export"
-                    )
-                    _uiState.update {
-                        it.copy(isDriveUploading = false, statusMessage = "تم رفع $fileName إلى Google Drive")
-                    }
-                }
-            }.onFailure { err ->
-                if (err is GoogleDriveApiException && err.statusCode == 401) {
-                    driveAuthManager.markTokenExpired(err.message)
-                }
-                _uiState.update {
-                    it.copy(isDriveUploading = false, statusMessage = err.localizedMessage ?: "تعذر الرفع إلى Google Drive")
-                }
-            }
-        }
-    }
-
-    fun confirmDriveOverwrite() {
-        val pending = _uiState.value.pendingDriveOverwrite ?: return
-        val token = driveAuthManager.getAccessToken() ?: return
-        _uiState.update { it.copy(pendingDriveOverwrite = null, isDriveUploading = true) }
-        viewModelScope.launch {
-            runCatching {
-                GoogleDriveClient.updateFileContent(
-                    accessToken = token,
-                    fileId = pending.existingFile.id,
-                    name = pending.fileName,
-                    mimeType = pending.mimeType,
-                    contentBytes = pending.contentBytes
-                )
-            }.onSuccess {
-                _uiState.update {
-                    it.copy(isDriveUploading = false, statusMessage = "تم تحديث ${pending.fileName} على Google Drive")
-                }
-            }.onFailure { err ->
-                if (err is GoogleDriveApiException && err.statusCode == 401) {
-                    driveAuthManager.markTokenExpired(err.message)
-                }
-                _uiState.update {
-                    it.copy(isDriveUploading = false, statusMessage = err.localizedMessage ?: "تعذر تحديث الملف على Google Drive")
-                }
-            }
-        }
-    }
-
-    fun dismissDriveOverwrite() {
-        _uiState.update { it.copy(pendingDriveOverwrite = null) }
     }
 
     fun clearStatusMessage() {

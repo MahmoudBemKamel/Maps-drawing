@@ -51,23 +51,6 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
-    sourceSets {
-        getByName("main") {
-            assets.srcDir(layout.buildDirectory.dir("generated/firebaseConfigAssets"))
-        }
-    }
-}
-
-val syncFirebaseConfigAssets by tasks.registering(Copy::class) {
-    val cfg = rootProject.file("firebase-applet-config.json")
-    if (cfg.exists()) {
-        from(cfg)
-    }
-    into(layout.buildDirectory.dir("generated/firebaseConfigAssets"))
-}
-
-tasks.named("preBuild").configure {
-    dependsOn(syncFirebaseConfigAssets)
 }
 
 dependencies {
@@ -80,7 +63,6 @@ dependencies {
     implementation(project(":modules:project"))
     implementation(project(":modules:measurement"))
     implementation(project(":modules:export"))
-    implementation(project(":modules:drive"))
     implementation(project(":modules:ui"))
 
     implementation(libs.androidx.core.ktx)

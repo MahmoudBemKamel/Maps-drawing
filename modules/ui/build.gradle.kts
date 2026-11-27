@@ -35,7 +35,6 @@ dependencies {
     implementation(project(":modules:project"))
     implementation(project(":modules:measurement"))
     implementation(project(":modules:export"))
-    implementation(project(":modules:drive"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

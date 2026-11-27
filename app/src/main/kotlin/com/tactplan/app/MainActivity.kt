@@ -41,8 +41,7 @@ class MainActivity : ComponentActivity() {
                                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                                     return HomeViewModel(
                                         projectUseCases = container.projectUseCases,
-                                        settingsRepository = container.settingsRepository,
-                                        driveAuthManager = container.driveAuthManager
+                                        settingsRepository = container.settingsRepository
                                     ) as T
                                 }
                             }
@@ -69,8 +68,7 @@ class MainActivity : ComponentActivity() {
                                         projectId = projectId,
                                         projectUseCases = container.projectUseCases,
                                         settingsRepository = container.settingsRepository,
-                                        exporter = container.projectExporter,
-                                        driveAuthManager = container.driveAuthManager
+                                        exporter = container.projectExporter
                                     ) as T
                                 }
                             }
